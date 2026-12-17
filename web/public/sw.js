@@ -1,4 +1,13 @@
 const cacheName = "spicci-v1";
+const iconAssets = [
+	"/192.png", // Logo in-app
+	"/manifest.webmanifest?v=jar2",
+	"/apple-touch-icon.png?v=jar2",
+	"/favicon-32.png?v=jar2",
+	"/192.png?v=jar2",
+	"/512.png?v=jar2",
+	"/maskable.png?v=jar2",
+];
 self.addEventListener("install", (event) =>
 	event.waitUntil(
 		(async () => {
@@ -8,7 +17,7 @@ self.addEventListener("install", (event) =>
 				(await html.clone().text()).matchAll(/"(\/assets\/[^"]+)"/g),
 				(m) => m[1],
 			);
-			await cache.addAll([...assets, "/192.png", "/manifest.webmanifest"]);
+			await cache.addAll([...assets, ...iconAssets]);
 			await cache.put("/", html);
 		})(),
 	),
@@ -35,7 +44,7 @@ self.addEventListener("fetch", (event) => {
 		event.respondWith(fetch(event.request).catch(() => caches.match("/")));
 	else if (
 		url.pathname.startsWith("/assets/") ||
-		["/192.png", "/manifest.webmanifest"].includes(url.pathname)
+		iconAssets.includes(url.pathname + url.search)
 	)
 		event.respondWith(
 			(async () => {
@@ -56,7 +65,7 @@ self.addEventListener("push", (event) => {
 	event.waitUntil(
 		self.registration.showNotification(data.title, {
 			body: data.body,
-			icon: "/192.png",
+			icon: "/192.png?v=jar2",
 			tag: "spicci-" + (data.id ?? "test"),
 			data: { id: data.id },
 		}),

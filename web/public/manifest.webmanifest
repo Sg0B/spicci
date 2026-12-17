@@ -1,1 +1,36 @@
-{"name":"spicci. — Il caso decide. Tu risparmi.","short_name":"spicci.","lang":"it","start_url":"/","scope":"/","display":"standalone","background_color":"#102F26","theme_color":"#102F26","icons":[{"src":"/192.png","sizes":"192x192","type":"image/png"},{"src":"/512.png","sizes":"512x512","type":"image/png"},{"src":"/maskable.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}
+{
+  "name": "spicci. — Il caso decide. Tu risparmi.",
+  "short_name": "spicci.",
+  "lang": "it",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#102F26",
+  "theme_color": "#102F26",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png?v=jar2",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/192.png?v=jar2",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/512.png?v=jar2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/maskable.png?v=jar2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
