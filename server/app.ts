@@ -51,7 +51,8 @@ export function stats(db: DatabaseSync, date: string) {
 		if (d.local_date === date) s.today += a;
 		if (d.local_date.startsWith(date.slice(0, 7))) s.month += a;
 		if (d.local_date.startsWith(date.slice(0, 4))) s.year += a;
-		sum += a; s.series.push({ date: d.local_date, value: sum });
+		sum += a;
+		s.series.push({ date: d.local_date, value: sum });
 	}
 	s.rate = Math.round(
 		(100 * s.confirmed) / Math.max(1, s.confirmed + s.expired),
@@ -116,7 +117,11 @@ export async function makeApp(
 				"Content-Security-Policy",
 				"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
 			);
-		if (!req.url.startsWith("/api/")) return;
+		if (
+			!req.routeOptions.url?.startsWith("/api/") &&
+			!req.url.startsWith("/api/")
+		)
+			return;
 		rep.header("Cache-Control", "private, no-store");
 		if (
 			req.method !== "GET" &&

@@ -68,7 +68,7 @@ button:disabled {
 	cursor: default;
 }
 button:hover,
-a:hover {
+:where(a:hover) {
 	background: #ffffff10;
 }
 :focus-visible {
@@ -144,6 +144,7 @@ svg {
 	justify-content: center;
 	color: #143829;
 }
+section small {justify-content:start}
 .wheel small {
 	font-size: 10px;
 	font-weight: 850;
@@ -203,9 +204,6 @@ svg {
 }
 section {
 	margin: 14px 0;
-}
-section small {
-	justify-content: start;
 }
 section h2 {
 	margin-top: 0;
@@ -273,7 +271,7 @@ nav {
 	border-top: 1px solid #385749;
 	padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
 }
-nav a {
+main nav a {
 	flex: 1;
 	flex-direction: column;
 	font-size: 12px;
@@ -281,7 +279,7 @@ nav a {
 	gap: 4px;
 	padding: 4px;
 }
-nav a[aria-current] {
+main nav a[aria-current] {
 	color: var(--gold);
 }
 [role="alert"] {

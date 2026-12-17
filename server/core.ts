@@ -108,11 +108,13 @@ export function engine(db: DatabaseSync, q: number, clock = Date.now) {
 		const s = settings(),
 			prev = last();
 		const local = DateTime.fromMillis(now, { zone: s.timezone });
-		const date = local.toISODate()!;
+		const date = local.toISODate();
+		if (!date) throw Error("Fuso orario o data non validi");
 		let day = local.startOf("day");
 		// A civil day may be shorter than the previous draw's lifetime.
 		for (; ; day = day.plus({ days: 1 }).startOf("day")) {
-			const key = day.toISODate()!;
+			const key = day.toISODate();
+			if (!key) throw Error("Data non valida");
 			if (db.prepare("SELECT id FROM draws WHERE local_date=?").get(key))
 				continue;
 			const target = DateTime.fromISO(`${key}T${s.draw_time_local}`, {

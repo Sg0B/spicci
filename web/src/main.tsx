@@ -1,3 +1,4 @@
+import { Push, syncSub } from "./Push.tsx";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -154,18 +155,26 @@ function Wheel({ draw }: { draw?: Draw }) {
 function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 	const [busy, wait] = useState(false),
 		[err, set] = useState("");
+	const [subscribed, sub] = useState(false);
+	useEffect(() => {
+		syncSub()
+			.then((s) => sub(Boolean(s)))
+			.catch(() => sub(false));
+	}, []);
 	const [elapsed, time] = useState(0);
 	useEffect(() => {
-		const start = Date.now();
-		time(0);
+		const start = Date.now() - t.now;
+		time(t.now);
 		const timer = setInterval(() => time(Date.now() - start), 1000);
 		return () => clearInterval(timer);
-	}, []);
+	}, [t.now]);
 	const d = t.draw;
 	const active = d?.status === "PENDING";
 	const left = Math.max(
 		0,
-		Math.ceil(((active ? d.expires_at : t.due) - t.now - elapsed) / 1000),
+		Math.ceil(
+			((active ? d.expires_at : t.due) - Math.max(t.now, elapsed)) / 1000,
+		),
 	);
 	const remaining = [
 		Math.floor(left / 3600),
@@ -202,7 +211,8 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 					<p>
 						<Clock3 size={17} /> Scade tra <b>{remaining}</b>
 					</p>
-					<button type="button"
+					<button
+						type="button"
 						className="primary"
 						disabled={busy || !left || !navigator.onLine}
 						onClick={async () => {
@@ -247,8 +257,7 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 			<small>
 				Totali basati sulle conferme manuali, per data di estrazione.
 			</small>
-			{(!("Notification" in window) ||
-				Notification.permission !== "granted") && (
+			{!subscribed && (
 				<a href="#Impostazioni">
 					<BellOff size={17} /> Notifiche disattivate
 				</a>
@@ -424,7 +433,8 @@ function Archive({ timezone }: { timezone: string }) {
 								</section>
 							)))}
 			<div className="row">
-				<button type="button"
+				<button
+					type="button"
 					aria-label="Indietro"
 					disabled={page === 1}
 					onClick={() => move(page - 1)}
@@ -432,7 +442,8 @@ function Archive({ timezone }: { timezone: string }) {
 					<ChevronLeft />
 				</button>
 				{page}
-				<button type="button"
+				<button
+					type="button"
 					aria-label="Avanti"
 					disabled={!data?.more}
 					onClick={() => move(page + 1)}
@@ -496,15 +507,19 @@ function Preferences({
 						<option key={z}>{z}</option>
 					))}
 				</datalist>
-				<button type="submit" className="primary">Salva impostazioni</button>
+				<button type="submit" className="primary">
+					Salva impostazioni
+				</button>
 				<div role="status">{info}</div>
 			</form>
+			<Push />
 			<section>
 				<h2>Installa spicci.</h2>Su iPhone apri il sito in Safari, tocca
 				Condividi e scegli “Aggiungi alla schermata Home”. Su Android scegli
 				“Installa app” dal menu di Chrome.
 			</section>
-			<button type="button"
+			<button
+				type="button"
 				onClick={async () => {
 					try {
 						await api("auth/logout", "POST");
@@ -593,7 +608,7 @@ function App() {
 			{!t ? (
 				""
 			) : page === "Oggi" ? (
-				<Home key={t.now} t={t} refresh={refresh} />
+				<Home key={t.draw?.id} t={t} refresh={refresh} />
 			) : (
 				<>
 					<h1>{page}</h1>
@@ -621,5 +636,6 @@ function App() {
 		</main>
 	);
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const root = document.getElementById("root");
+if (root) createRoot(root).render(<App />);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");

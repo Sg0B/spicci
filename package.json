@@ -8,11 +8,13 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.ts",
-    "build": "vite build web",
+    "build": "vite build web && node scripts/build.ts",
     "start": "node server/main.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome lint server web/src scripts tests",
-    "demo": "npm run build && node scripts/demo.ts"
+    "demo": "npm run build && node scripts/demo.ts",
+    "e2e": "node tests/e2e.ts",
+    "simulate": "node scripts/simulate.ts"
   },
   "keywords": [],
   "author": "",
