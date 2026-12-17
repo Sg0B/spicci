@@ -1,0 +1,625 @@
+import { useEffect, useState, useRef, useCallback } from "react";
+import { createRoot } from "react-dom/client";
+import {
+	Settings,
+	ChartNoAxesCombined,
+	History,
+	House,
+	Check,
+	LockKeyhole,
+	Clock3,
+	Flame,
+	CalendarDays,
+	BellOff,
+	Download,
+	ArrowRight,
+	ChevronLeft,
+	ChevronRight,
+	LogOut,
+} from "lucide-react";
+import "@fontsource-variable/manrope/index.css";
+import "./style.css";
+import { api, message } from "./api";
+import type { Draw, Settings as Prefs } from "../../server/core.ts";
+import type { stats } from "../../server/app.ts";
+type Today = Prefs & {
+	date: string;
+	draw?: Draw;
+	now: number;
+	due: number;
+	total: number;
+	month: number;
+	streak: number;
+};
+const money = (n: number) => `${(n / 100).toLocaleString("it-IT")} €`;
+const rarity = (n: number) =>
+	["Comune", "Non comune", "Raro", "Epico", "Leggendario", "Mitico"][
+		Math.ceil(n / 500) - 1
+	];
+const state = {
+	CONFIRMED: "Confermato",
+	EXPIRED: "Scaduto",
+	PENDING: "In attesa",
+};
+const date = (s: string) =>
+	new Date(`${s}T12:00:00Z`).toLocaleDateString("it-IT", {
+		timeZone: "UTC",
+		weekday: "long",
+		day: "numeric",
+		month: "long",
+	});
+function Brand() {
+	return (
+		<span className="brand">
+			<img width="40" height="40" src="/192.png" alt="" />
+			spicci<span>.</span>
+		</span>
+	);
+}
+function Login({ done }: { done: () => void }) {
+	const [err, set] = useState(""),
+		[busy, wait] = useState(false);
+	return (
+		<form
+			className="login"
+			onSubmit={async (e) => {
+				e.preventDefault();
+				wait(true);
+				try {
+					await api("auth/login", "POST", {
+						password: new FormData(e.currentTarget).get("password"),
+					});
+					done();
+				} catch (e) {
+					set(message(e));
+				} finally {
+					wait(false);
+				}
+			}}
+		>
+			<Brand />
+			<p>Il caso decide. Tu risparmi.</p>
+			<div className="box">
+				<h1>Bentornato</h1>
+				<label>
+					Password
+					<input
+						type="password"
+						autoComplete="current-password"
+						name="password"
+						required
+					/>
+				</label>
+				{err && <p role="alert">{err}</p>}
+				<button type="submit" disabled={busy} className="primary">
+					Accedi <ArrowRight />
+				</button>
+			</div>
+			<small>
+				<LockKeyhole size={15} /> Accesso personale
+			</small>
+		</form>
+	);
+}
+function Wheel({ draw }: { draw?: Draw }) {
+	const n = draw ? draw.amount_cents / 100 : 0;
+	return (
+		<div className="wheel">
+			<svg viewBox="-160 -160 320 320" aria-hidden="true">
+				<circle r="149" fill="#204a3a" stroke="#dfbd79" strokeWidth="2" />
+				<circle
+					r="143"
+					fill="none"
+					stroke="#dfbd79"
+					strokeDasharray="1 9"
+					strokeWidth="2"
+				/>
+				<g transform={`rotate(${-12 * (n - 1)})`}>
+					{Array.from({ length: 30 }, (_, i) => (
+						<g key={i + 1} transform={`rotate(${i * 12})`}>
+							<path
+								d="M-14.4 -137 A138 138 0 0 1 14.4 -137 L10.4 -99 L-10.4 -99Z"
+								fill={i + 1 === n ? "#dfbd79" : i % 2 ? "#376450" : "#284f40"}
+								stroke="#102f26"
+							/>
+							<text
+								y="-114"
+								fill={i + 1 === n ? "#102f26" : "#f0ebd8"}
+								fontSize="12"
+								fontWeight="800"
+								textAnchor="middle"
+							>
+								{i + 1}
+							</text>
+						</g>
+					))}
+				</g>
+				<circle r="95" fill="#f0ebd8" />
+				<circle r="88" fill="none" stroke="#c7b991" />
+				<path
+					d="M-12 -155H12L0 -133Z"
+					fill="#dfbd79"
+					stroke="#102f26"
+					strokeWidth="2"
+				/>
+			</svg>
+			<div>
+				<small>{draw ? "ESTRAZIONE" : "IN ATTESA"}</small>
+				<strong>{draw ? money(draw.amount_cents) : "—"}</strong>
+				{draw && <b>✦ {rarity(draw.amount_cents)} ✦</b>}
+			</div>
+		</div>
+	);
+}
+function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
+	const [busy, wait] = useState(false),
+		[err, set] = useState("");
+	const [elapsed, time] = useState(0);
+	useEffect(() => {
+		const start = Date.now();
+		time(0);
+		const timer = setInterval(() => time(Date.now() - start), 1000);
+		return () => clearInterval(timer);
+	}, []);
+	const d = t.draw;
+	const active = d?.status === "PENDING";
+	const left = Math.max(
+		0,
+		Math.ceil(((active ? d.expires_at : t.due) - t.now - elapsed) / 1000),
+	);
+	const remaining = [
+		Math.floor(left / 3600),
+		Math.floor(left / 60) % 60,
+		left % 60,
+	]
+		.map((n) => String(n).padStart(2, "0"))
+		.join(":");
+	const fmt = (n: number) =>
+		new Date(n).toLocaleString("it-IT", {
+			timeZone: t.timezone,
+			day: "numeric",
+			month: "short",
+			hour: "2-digit",
+			minute: "2-digit",
+		});
+	useEffect(() => {
+		if (left === 0) void refresh();
+	}, [left, refresh]);
+	return (
+		<div className="today">
+			<div className="total">
+				<span>Totale confermato</span>
+				<strong>{money(t.total)}</strong>
+			</div>
+			<h1>{date(d?.local_date ?? t.date)}</h1>
+			<Wheel draw={d} />
+			<div className="pill">
+				Malus {d?.malus_level ?? 0} · {[1, 6, 11, 20][d?.malus_level ?? 0]}–30 €
+			</div>
+			<small>Ruota simbolica · probabilità decrescenti</small>
+			{active ? (
+				<>
+					<p>
+						<Clock3 size={17} /> Scade tra <b>{remaining}</b>
+					</p>
+					<button type="button"
+						className="primary"
+						disabled={busy || !left || !navigator.onLine}
+						onClick={async () => {
+							wait(true);
+							set("");
+							try {
+								await api(`draws/${d.id}/confirm`, "POST");
+								await refresh();
+							} catch (e) {
+								set(message(e));
+								await refresh();
+							} finally {
+								wait(false);
+							}
+						}}
+					>
+						<Check />
+						{busy
+							? "Verifica in corso…"
+							: `Conferma giroconto di ${money(d.amount_cents)}`}
+					</button>
+					<small>
+						Registra solo un giroconto già fatto. L’app non sposta denaro. La
+						conferma è definitiva.
+					</small>
+				</>
+			) : (
+				<h2>{d ? state[d.status] : "Ancora nessuna estrazione"}</h2>
+			)}
+			{err && <p role="alert">{err}</p>}
+			<p>Prossima estrazione · {fmt(t.due)}</p>
+			<div className="grid">
+				<div>
+					<CalendarDays />
+					Questo mese<strong>{money(t.month)}</strong>
+				</div>
+				<div>
+					<Flame />
+					Serie positiva<strong>{t.streak}</strong>
+				</div>
+			</div>
+			<small>
+				Totali basati sulle conferme manuali, per data di estrazione.
+			</small>
+			{(!("Notification" in window) ||
+				Notification.permission !== "granted") && (
+				<a href="#Impostazioni">
+					<BellOff size={17} /> Notifiche disattivate
+				</a>
+			)}
+		</div>
+	);
+}
+function Statistics() {
+	const [s, set] = useState<ReturnType<typeof stats>>(),
+		[err, error] = useState("");
+	useEffect(() => {
+		api<ReturnType<typeof stats>>("stats")
+			.then(set)
+			.catch((e) => error(message(e)));
+	}, []);
+	if (!s) return <p>{err || "Caricamento…"}</p>;
+	return (
+		<>
+			<p>I versamenti sono attribuiti alla data locale di estrazione.</p>
+			<div className="grid">
+				{Object.entries({
+					"Totale storico": money(s.total),
+					Oggi: money(s.today),
+					Mese: money(s.month),
+					Anno: money(s.year),
+					Conferme: s.confirmed,
+					Scadenze: s.expired,
+					"Conferme sugli esiti": `${s.rate}%`,
+					"Malus applicati": s.malus,
+					"Serie corrente": s.streak,
+					Record: s.record,
+					"Massimo estratto": money(s.max),
+					"Max confermato": money(s.best),
+				}).map(([k, v]) => (
+					<div key={k}>
+						{k}
+						<strong>{v}</strong>
+					</div>
+				))}
+			</div>
+			<section>
+				<h2>Totale nel tempo</h2>
+				{s.series.length ? (
+					<>
+						<svg
+							viewBox="0 0 310 120"
+							role="img"
+							aria-label={`Conferme cumulative fino a ${money(s.total)}`}
+						>
+							<polyline
+								fill="none"
+								stroke="#dfbd79"
+								strokeWidth="3"
+								points={
+									"2,116 " +
+									s.series
+										.map(({ value }, i) =>
+											[
+												((i + 1) * 306) / s.series.length + 2,
+												116 - (110 * value) / s.total,
+											].join(","),
+										)
+										.join(" ")
+								}
+							/>
+						</svg>
+						<small>
+							{s.series[0].date} → {s.series.at(-1)?.date} · {money(s.total)}
+						</small>
+					</>
+				) : (
+					"Nessuna conferma"
+				)}
+			</section>
+			<section>
+				<h2>Frequenza degli importi</h2>
+				{s.distribution.map(
+					(v, i) =>
+						v > 0 && (
+							<div className="bar" key={i + 1}>
+								{i + 1} €{" "}
+								<span
+									style={{
+										width: `${(68 * v) / Math.max(...s.distribution)}%`,
+									}}
+								/>{" "}
+								{v}
+							</div>
+						),
+				)}
+				{!s.max && "Nessuna estrazione"}
+			</section>
+		</>
+	);
+}
+function Archive({ timezone }: { timezone: string }) {
+	const [query, filter] = useState(""),
+		[page, move] = useState(1),
+		[err, error] = useState("");
+	type List = { rows: Draw[]; more: boolean };
+	const [data, set] = useState<List>();
+	useEffect(() => {
+		let alive = true;
+		set(undefined);
+		error("");
+		api<List>(`history?page=${page}&${query}`)
+			.then((v) => {
+				if (alive) set(v);
+			})
+			.catch((e) => {
+				if (alive) error(message(e));
+			});
+		return () => {
+			alive = false;
+		};
+	}, [page, query]);
+	return (
+		<>
+			<form
+				className="filters"
+				onChange={(e) => {
+					const params = new URLSearchParams();
+					new FormData(e.currentTarget).forEach((v, k) => {
+						if (v) params.set(k, String(v));
+					});
+					filter(params.toString());
+					move(1);
+				}}
+			>
+				<select aria-label="Mese" name="month">
+					<option value="">Mese</option>
+					{Array.from({ length: 12 }, (_, i) => (
+						<option key={i + 1}>{String(i + 1).padStart(2, "0")}</option>
+					))}
+				</select>
+				<select aria-label="Anno" name="year">
+					<option value="">Anno</option>
+					{Array.from(
+						{ length: Math.max(1, new Date().getFullYear() - 2024) },
+						(_, i) => (
+							<option key={2025 + i}>{2025 + i}</option>
+						),
+					)}
+				</select>
+				<select aria-label="Stato" name="status">
+					<option value="">Stato</option>
+					{Object.entries(state).map(([k, v]) => (
+						<option key={k} value={k}>
+							{v}
+						</option>
+					))}
+				</select>
+			</form>
+			{err ||
+				(!data
+					? "Caricamento…"
+					: !data.rows.length
+						? "Nessuna estrazione trovata."
+						: data.rows.map((d) => (
+								<section key={d.id}>
+									<div className="row">
+										<b>{d.local_date.split("-").reverse().join("/")}</b>
+										<strong>{money(d.amount_cents)}</strong>
+									</div>
+									{rarity(d.amount_cents)} · Malus {d.malus_level}
+									<small>
+										{state[d.status]}{" "}
+										{d.confirmed_at &&
+											new Date(d.confirmed_at).toLocaleString("it-IT", {
+												timeZone: timezone,
+											})}
+									</small>
+								</section>
+							)))}
+			<div className="row">
+				<button type="button"
+					aria-label="Indietro"
+					disabled={page === 1}
+					onClick={() => move(page - 1)}
+				>
+					<ChevronLeft />
+				</button>
+				{page}
+				<button type="button"
+					aria-label="Avanti"
+					disabled={!data?.more}
+					onClick={() => move(page + 1)}
+				>
+					<ChevronRight />
+				</button>
+			</div>
+			<a href={`/api/history?format=csv&${query}`}>
+				<Download /> Esporta CSV
+			</a>
+		</>
+	);
+}
+function Preferences({
+	t,
+	refresh,
+}: {
+	t: Today;
+	refresh: () => Promise<void>;
+}) {
+	const [info, set] = useState("");
+	return (
+		<>
+			<form
+				className="box"
+				onSubmit={async (e) => {
+					e.preventDefault();
+					try {
+						await api(
+							"settings",
+							"PATCH",
+							Object.fromEntries(new FormData(e.currentTarget)),
+						);
+						await refresh();
+						set("Orario salvato per le prossime estrazioni.");
+					} catch (e) {
+						set(message(e));
+					}
+				}}
+			>
+				<label>
+					Orario di estrazione
+					<input
+						type="time"
+						required
+						name="draw_time_local"
+						defaultValue={t.draw_time_local}
+					/>
+				</label>
+				<label>
+					Fuso orario IANA
+					<input
+						required
+						list="zones"
+						name="timezone"
+						defaultValue={t.timezone}
+					/>
+				</label>
+				<datalist id="zones">
+					{Intl.supportedValuesOf("timeZone").map((z) => (
+						<option key={z}>{z}</option>
+					))}
+				</datalist>
+				<button type="submit" className="primary">Salva impostazioni</button>
+				<div role="status">{info}</div>
+			</form>
+			<section>
+				<h2>Installa spicci.</h2>Su iPhone apri il sito in Safari, tocca
+				Condividi e scegli “Aggiungi alla schermata Home”. Su Android scegli
+				“Installa app” dal menu di Chrome.
+			</section>
+			<button type="button"
+				onClick={async () => {
+					try {
+						await api("auth/logout", "POST");
+						location.replace("/");
+					} catch (e) {
+						set(message(e));
+					}
+				}}
+			>
+				<LogOut /> Esci
+			</button>
+		</>
+	);
+}
+const tabs = [
+	["Oggi", House],
+	["Statistiche", ChartNoAxesCombined],
+	["Storico", History],
+] as const;
+function App() {
+	const [t, set] = useState<Today>(),
+		[page, go] = useState(location.hash.slice(1) || "Oggi"),
+		[err, error] = useState(""),
+		[auth, login] = useState(true);
+	const version = useRef(0);
+	const refresh = useCallback(async () => {
+		const n = ++version.current;
+		try {
+			const data = await api<Today>("today");
+			if (n === version.current) {
+				set(data);
+				error("");
+				login(true);
+			}
+		} catch (e) {
+			if (n === version.current) error(message(e));
+		}
+	}, []);
+	useEffect(() => {
+		function route() {
+			go(location.hash.slice(1) || "Oggi");
+			window.scrollTo(0, 0);
+			void refresh();
+		}
+		function expire() {
+			version.current++;
+			set(undefined);
+			login(false);
+			error("");
+		}
+		function offline() {
+			error("Sei offline. Le conferme richiedono una connessione.");
+		}
+		const events = {
+			hashchange: route,
+			expired: expire,
+			online: refresh,
+			focus: refresh,
+			offline,
+		};
+		for (const [k, f] of Object.entries(events)) window.addEventListener(k, f);
+		void refresh();
+		const timer = setInterval(() => {
+			if (!document.hidden && auth) void refresh();
+		}, 30000);
+		return () => {
+			clearInterval(timer);
+			for (const [k, f] of Object.entries(events))
+				window.removeEventListener(k, f);
+		};
+	}, [refresh, auth]);
+	if (!auth) return <Login done={() => void refresh()} />;
+	return (
+		<main>
+			<header>
+				<Brand />
+				<a href="#Impostazioni" aria-label="Impostazioni">
+					<Settings />
+				</a>
+			</header>
+			{err && (
+				<button type="button" onClick={refresh}>
+					{err} Riprova
+				</button>
+			)}
+			{!t ? (
+				""
+			) : page === "Oggi" ? (
+				<Home key={t.now} t={t} refresh={refresh} />
+			) : (
+				<>
+					<h1>{page}</h1>
+					{page === "Statistiche" ? (
+						<Statistics />
+					) : page === "Storico" ? (
+						<Archive timezone={t.timezone} />
+					) : (
+						<Preferences t={t} refresh={refresh} />
+					)}
+				</>
+			)}
+			<nav>
+				{tabs.map(([name, Icon]) => (
+					<a
+						key={name}
+						href={`#${name}`}
+						aria-current={page === name ? "page" : undefined}
+					>
+						<Icon />
+						{name}
+					</a>
+				))}
+			</nav>
+		</main>
+	);
+}
+createRoot(document.getElementById("root")!).render(<App />);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
