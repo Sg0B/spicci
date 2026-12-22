@@ -7,7 +7,7 @@ Ambiente Linux isolato, Node 24, Chromium headless, Docker rootless e Compose v2
 | Biome, TypeScript, Vite, npm audit | Superati, zero vulnerabilità note al momento del controllo |
 | Test Node | 8 superati, 0 saltati |
 | Pesi | Verificati entrambi gli estremi di ciascun intervallo di campionamento per tutti i livelli |
-| Malus | Scadenze consecutive, saturazione a 3, conferma a ogni livello, reset, giorni senza servizio e riavvio |
+| Serie, jolly e barattolo | Soglie, massimo di jolly, salto coperto e scoperto, discesa di livello, annullamento e riavvio |
 | Scadenze | Conferma a −1 ms, rifiuto a 0 ms, cambio ora legale e solare, cambio orario e downtime |
 | Integrità | Due scheduler su connessioni indipendenti, refresh, conferme duplicate, totale, sessione e CSRF |
 | Web Push | Firma VAPID e cifratura reali, trasporto simulato, errore 503 intenzionale, retry, 404/410, TTL e deduplica. Eventi push e click simulati |

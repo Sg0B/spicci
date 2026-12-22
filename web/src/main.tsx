@@ -15,6 +15,7 @@ import {
 	Download,
 	ArrowRight,
 	Undo2,
+	ShieldCheck,
 	RotateCw,
 	ChevronLeft,
 	ChevronRight,
@@ -25,6 +26,7 @@ import "./style.css";
 import { api, message } from "./api";
 import type { DrawView, Settings as Prefs } from "../../server/core.ts";
 import type { stats } from "../../server/app.ts";
+import type { jar } from "../../server/jar.ts";
 type Today = Prefs & {
 	date: string;
 	draw?: DrawView;
@@ -33,8 +35,9 @@ type Today = Prefs & {
 	due: number;
 	total: number;
 	month: number;
-	streak: number;
+	jar: Jar;
 };
+type Jar = ReturnType<typeof jar>;
 const money = (n: number) => `${(n / 100).toLocaleString("it-IT")} €`;
 const rarity = (n: number) =>
 	["Comune", "Non comune", "Raro", "Epico", "Leggendario", "Mitico"][
@@ -104,6 +107,68 @@ function Login({ done }: { done: () => void }) {
 			</small>
 		</form>
 	);
+}
+const metals = ["#c98a54", "#cfd8d8", "#dfbd79", "#9fe3ee"];
+function JarIcon({ jar: j }: { jar: Jar }) {
+	const color = metals[j.level];
+	const height = 4 + 26 * j.progress;
+	return (
+		<svg viewBox="0 0 44 52" width="44" height="52" aria-hidden="true">
+			<rect
+				x="8"
+				y={45 - height}
+				width="28"
+				height={height}
+				rx="4"
+				fill={color}
+				opacity="0.85"
+			/>
+			<path
+				d="M12 11C12 15 5 15 5 21V43Q5 49 11 49H33Q39 49 39 43V21C39 15 32 15 32 11Z"
+				fill="none"
+				stroke={color}
+				strokeWidth="2.5"
+			/>
+			<rect x="10" y="3" width="24" height="8" rx="2.5" fill={color} />
+			{j.event === "cracked" && (
+				<path
+					d="M27 15L22 22L28 27L21 34L25 40"
+					fill="none"
+					stroke="#ffcfb8"
+					strokeWidth="2.5"
+					strokeLinejoin="round"
+				/>
+			)}
+		</svg>
+	);
+}
+function JarCard({ jar: j, total }: { jar: Jar; total: number }) {
+	return (
+		<div className="total">
+			<JarIcon jar={j} />
+			<div>
+				<b style={{ color: metals[j.level] }}>Barattolo {j.name}</b>
+				<span>
+					{j.next
+						? `${j.next.name} tra ${j.next.missing} ${j.next.missing === 1 ? "conferma" : "conferme"}`
+						: "Livello massimo"}
+				</span>
+			</div>
+			<strong>{money(total)}</strong>
+		</div>
+	);
+}
+function news(j: Jar) {
+	switch (j.event) {
+		case "level":
+			return `Il barattolo è diventato ${j.name}!`;
+		case "jolly":
+			return "Hai guadagnato un jolly!";
+		case "saved":
+			return "Giorno saltato: un jolly ha salvato la serie.";
+		case "cracked":
+			return `Giorno saltato senza jolly: il barattolo si è crepato. Ora è ${j.name}.`;
+	}
 }
 const SPIN = 4200;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -258,10 +323,12 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 	}, [left, refresh]);
 	return (
 		<div className="today">
-			<div className="total">
-				<span>Totale confermato</span>
-				<strong>{money(t.total)}</strong>
-			</div>
+			<JarCard jar={t.jar} total={t.total} />
+			{t.jar.event && (
+				<p className={`news ${t.jar.event}`} role="status">
+					{news(t.jar)}
+				</p>
+			)}
 			<h1>{date(d?.local_date ?? t.date)}</h1>
 			<Wheel
 				cents={cents}
@@ -270,9 +337,10 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 				ready={active}
 			/>
 			<div className="pill">
-				Malus {d?.malus_level ?? 0} · {[1, 6, 11, 20][d?.malus_level ?? 0]}–30 €
+				<Flame size={15} /> Serie {t.jar.streak} · <ShieldCheck size={15} />{" "}
+				Jolly {t.jar.jolly}/2
 			</div>
-			<small>Ruota simbolica · probabilità decrescenti</small>
+			<small>Da 1 a 30 € · ruota simbolica, probabilità decrescenti</small>
 			{active ? (
 				<>
 					<p>
@@ -323,8 +391,13 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 					Questo mese<strong>{money(t.month)}</strong>
 				</div>
 				<div>
-					<Flame />
-					Serie positiva<strong>{t.streak}</strong>
+					<ShieldCheck />
+					Prossimo jolly
+					<strong>
+						{t.jar.jollyIn === null
+							? "Al completo"
+							: `Tra ${t.jar.jollyIn}`}
+					</strong>
 				</div>
 			</div>
 			<small>
@@ -359,10 +432,10 @@ function Statistics() {
 					Conferme: s.confirmed,
 					Scadenze: s.expired,
 					"Conferme sugli esiti": `${s.rate}%`,
-					"Malus applicati": s.malus,
-					"Serie corrente": s.streak,
-					Record: s.record,
-					"Massimo estratto": money(s.max),
+					"Serie corrente": s.jar.streak,
+					"Serie record": s.jar.record,
+					"Jolly usati": s.jar.saved,
+					"Barattoli crepati": s.jar.cracks,
 					"Max confermato": money(s.best),
 				}).map(([k, v]) => (
 					<div key={k}>
@@ -499,8 +572,8 @@ function Archive({ timezone }: { timezone: string }) {
 									</div>
 									{d.amount_cents === null
 										? "Da scoprire"
-										: rarity(d.amount_cents)}{" "}
-									· Malus {d.malus_level}
+										: rarity(d.amount_cents)}
+									{d.malus_level > 0 && ` · Malus ${d.malus_level}`}
 									<small>
 										{state[d.status]}{" "}
 										{d.confirmed_at &&
@@ -599,6 +672,21 @@ function Preferences({
 				<div role="status">{info}</div>
 			</form>
 			<Push />
+			<section>
+				<h2>Serie, jolly e barattolo</h2>
+				<p>
+					Il barattolo parte da Bronzo e diventa Argento a 10 conferme, Oro a 25
+					e Diamante a 50.
+				</p>
+				<p>
+					Ogni 7 conferme di fila guadagni un jolly, fino a 2. Se salti un
+					giorno se ne usa uno da solo e la serie resta salva.
+				</p>
+				<p>
+					Senza jolly il barattolo si crepa: scende di un livello e la serie
+					riparte da zero. L’importo del giorno dopo non aumenta.
+				</p>
+			</section>
 			<section>
 				<h2>Installa spicci.</h2>Su iPhone apri il sito in Safari, tocca
 				Condividi e scegli “Aggiungi alla schermata Home”. Su Android scegli

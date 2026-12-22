@@ -6,7 +6,7 @@ import {
 	setVapidDetails,
 	type PushSubscription,
 } from "web-push";
-import { floors } from "./core.ts";
+import { jar } from "./jar.ts";
 import { ECDH } from "node:crypto";
 
 const endpoint = z
@@ -51,7 +51,6 @@ type Job = Sub & {
 	draw_id: number;
 	attempts: number;
 	kind: string;
-	malus_level: number;
 	revealed_at: number | null;
 	expires_at: number;
 	status: string;
@@ -133,7 +132,7 @@ export function push(
 		busy = true;
 		try {
 			const jobs = db
-				.prepare(`SELECT s.*,o.id job,o.draw_id,o.attempts,o.kind,d.revealed_at,d.malus_level,d.expires_at,d.status
+				.prepare(`SELECT s.*,o.id job,o.draw_id,o.attempts,o.kind,d.revealed_at,d.expires_at,d.status
  FROM push_outbox o JOIN draws d ON d.id=o.draw_id JOIN push_subscriptions s ON s.id=o.subscription_id
  WHERE o.status='READY' AND o.next_attempt_at<=? ORDER BY o.id`)
 				.all(clock()) as Job[];
@@ -149,7 +148,12 @@ export function push(
 					);
 					continue;
 				}
-				const l = job.malus_level;
+				const { event, name, jolly } = jar(
+					db
+						.prepare("SELECT status FROM draws ORDER BY id")
+						.all()
+						.map((d) => String(d.status)),
+				);
 				const ok = await notify(
 					job,
 					// The amount is never sent: it is discovered by spinning the wheel.
@@ -157,14 +161,16 @@ export function push(
 						? {
 								id: `${job.draw_id}-promemoria`,
 								title: `Scade tra ${ttl < 5400 ? "circa un’ora" : `${Math.round(ttl / 3600)} ore`}`,
-								body: job.revealed_at
-									? "Non hai ancora confermato il giroconto di oggi."
-									: "Non hai ancora girato la ruota.",
+								body: `${
+									job.revealed_at
+										? "Non hai ancora confermato il giroconto di oggi."
+										: "Non hai ancora girato la ruota."
+								} ${jolly ? "Se salti usi un jolly." : "Senza jolly il barattolo si crepa."}`,
 							}
 						: {
 								id: job.draw_id,
 								title: "La ruota ti aspetta",
-								body: `${l ? `Malus ${l} · ${floors[l]}–30 €. ` : ""}Apri spicci. e scopri quanto mettere da parte.`,
+								body: `${event === "saved" ? "Un jolly ti ha salvato la serie. " : event === "cracked" ? `Il barattolo si è crepato: ora è ${name}. ` : ""}Apri spicci. e scopri quanto mettere da parte.`,
 							},
 					ttl,
 				);

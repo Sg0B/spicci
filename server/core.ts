@@ -8,11 +8,11 @@ const HOUR = 3600000;
 // Late starts with less time than this wait for the next configured time.
 export const MIN_WINDOW = 4 * HOUR;
 export const UNDO_WINDOW = 10 * 60000;
-export const floors = [1, 6, 11, 20];
 export type Draw = {
 	id: number;
 	local_date: string;
 	amount_cents: number;
+	/** Legacy: always 0 since missed days stopped raising the amount. */
 	malus_level: number;
 	coefficient: number;
 	status: "PENDING" | "CONFIRMED" | "EXPIRED";
@@ -46,14 +46,14 @@ function at(day: DateTime, time: string) {
 	const target = DateTime.fromISO(`${iso(day)}T${time}`, { zone: day.zone });
 	return Math.min(...target.getPossibleOffsets().map((t) => t.toMillis()));
 }
-export function weights(q: number, level: number) {
+export function weights(q: number) {
 	if (!(q > 0 && q < 1)) throw Error("Coefficiente non valido");
 	// Convert the shortest decimal representation into a rational.
 	const [mantissa, exp] = String(q).split("e");
 	const n = BigInt(mantissa.replace(".", ""));
 	const d =
 		10n ** BigInt((mantissa.split(".")[1]?.length ?? 0) - Number(exp ?? 0));
-	const width = 30 - floors[level];
+	const width = 29;
 	return Array.from(
 		{ length: width + 1 },
 		(_, i) => n ** BigInt(i) * d ** BigInt(width - i),
@@ -68,11 +68,11 @@ function uniform(max: bigint) {
 		if (value < max) return value;
 	}
 }
-export function sample(q: number, level: number, rng = uniform) {
-	const w = weights(q, level);
+export function sample(q: number, rng = uniform) {
+	const w = weights(q);
 	let ticket = rng(w.reduce((a, b) => a + b));
 	for (const [i, v] of w.entries()) {
-		if (ticket < v) return floors[level] + i;
+		if (ticket < v) return 1 + i;
 		ticket -= v;
 	}
 	throw Error("Campione non valido");
@@ -131,7 +131,7 @@ export function tx<T>(db: DatabaseSync, fn: () => T) {
 	}
 }
 export function engine(db: DatabaseSync, q: number, clock = Date.now) {
-	weights(q, 0);
+	weights(q);
 	const settings = () =>
 		db
 			.prepare("SELECT draw_time_local,timezone,reminder_time_local FROM settings")
@@ -181,20 +181,14 @@ export function engine(db: DatabaseSync, q: number, clock = Date.now) {
 			if (create) {
 				const { date, due, expires } = schedule(now);
 				if (now >= due) {
-					const recent = db
-						.prepare("SELECT status FROM draws ORDER BY id DESC LIMIT 3")
-						.all();
-					const reset = recent.findIndex((r) => r.status !== "EXPIRED");
-					const level = reset < 0 ? recent.length : reset;
 					const id = db
 						.prepare(
-							"INSERT INTO draws(user_id,local_date,amount_cents,coefficient,malus_level,status,created_at,expires_at) VALUES(1,?,?,?,?,'PENDING',?,?)",
+							"INSERT INTO draws(user_id,local_date,amount_cents,coefficient,malus_level,status,created_at,expires_at) VALUES(1,?,?,?,0,'PENDING',?,?)",
 						)
 						.run(
 							date,
-							sample(q, level) * 100,
+							sample(q) * 100,
 							q,
-							level,
 							now,
 							expires,
 						).lastInsertRowid;

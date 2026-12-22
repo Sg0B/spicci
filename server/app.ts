@@ -17,6 +17,8 @@ import {
 	type Draw,
 } from "./core.ts";
 
+import { jar } from "./jar.ts";
+
 export function stats(db: DatabaseSync, date: string) {
 	const rows = db.prepare("SELECT * FROM draws ORDER BY id").all() as Draw[];
 	const total = Number(
@@ -34,11 +36,9 @@ export function stats(db: DatabaseSync, date: string) {
 		confirmed: 0,
 		expired: 0,
 		rate: 0,
-		streak: 0,
-		record: 0,
+		jar: jar(rows.map((d) => d.status)),
 		max: 0,
 		best: 0,
-		malus: 0,
 		distribution: Array<number>(30).fill(0),
 		series: [] as { date: string; value: number }[],
 	};
@@ -48,13 +48,8 @@ export function stats(db: DatabaseSync, date: string) {
 		const a = d.amount_cents;
 		s.distribution[a / 100 - 1]++;
 		s.max = Math.max(a, s.max);
-		if (d.malus_level) s.malus++;
-		if (d.status === "EXPIRED") {
-			s.expired++;
-			s.streak = 0;
-		}
+		if (d.status === "EXPIRED") s.expired++;
 		if (d.status !== "CONFIRMED") continue;
-		s.record = Math.max(s.record, ++s.streak);
 		s.best = Math.max(s.best, a);
 		s.confirmed++;
 		if (d.local_date === date) s.today += a;
@@ -190,7 +185,7 @@ export async function makeApp(
 	app.get("/api/today", async () =>
 		core.reconcile((now) => {
 			const { date, due } = core.schedule(now);
-			const { total, month, streak } = stats(db, date);
+			const { total, month, jar } = stats(db, date);
 			const draw = core.last();
 			return {
 				now,
@@ -201,7 +196,7 @@ export async function makeApp(
 				...core.settings(),
 				total,
 				month,
-				streak,
+				jar,
 			};
 		}),
 	);

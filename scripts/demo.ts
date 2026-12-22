@@ -20,7 +20,7 @@ if (!db.prepare("SELECT id FROM draws").get()) {
 	const c = engine(db, 0.8, () => now);
 	for (let i = 0; i < 22; i++) {
 		const draw = c.reconcile(c.last);
-		if (draw && i % 7 !== 3) c.confirm(draw.id);
+		if (draw && ![3, 12].includes(i)) c.confirm(draw.id);
 		now += DAY;
 	}
 }

@@ -162,7 +162,9 @@ section small {justify-content:start}
 	font-size: 12px;
 }
 .pill {
-	display: inline-block;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
 	color: #efd093;
 	background: #453f27;
 	border-radius: 22px;
@@ -289,6 +291,33 @@ main nav a[aria-current] {
 	color: var(--gold);
 }
 [role="alert"] {
+	color: #ffcfb8;
+}
+.total svg {
+	flex: none;
+}
+.total div {
+	flex: 1;
+	min-width: 0;
+	text-align: left;
+	line-height: 1.35;
+}
+.total div b,
+.total div span {
+	display: block;
+}
+.total div b {
+	font-size: 15px;
+}
+.total div span {
+	font-size: 13px;
+}
+.today .news {
+	margin: 10px 0 0;
+	color: var(--gold);
+	font-weight: 750;
+}
+.today .news.cracked {
 	color: #ffcfb8;
 }
 @media (prefers-reduced-motion: no-preference) {

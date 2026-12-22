@@ -10,35 +10,56 @@ import {
 	sample,
 	DAY,
 	UNDO_WINDOW,
-	floors,
 } from "../server/core.ts";
+import { jar } from "../server/jar.ts";
 import { makeApp, stats } from "../server/app.ts";
 const password = "test-only-password";
 const day = Date.parse("2026-01-01T08:00Z");
 test("Pesi, normalizzazione e confini inclusivi", () => {
-	for (const q of [0, 1, -1, NaN]) assert.throws(() => weights(q, 0));
-	for (const [l, min] of floors.entries()) {
-		const w = weights(0.8, l);
-		const sum = w.reduce((a, b) => a + b);
-		let start = 0n;
-		for (const [i, n] of w.entries()) {
-			assert(n > 0n && (!i || n * 5n === w[i - 1] * 4n));
+	for (const q of [0, 1, -1, NaN]) assert.throws(() => weights(q));
+	const w = weights(0.8);
+	const sum = w.reduce((a, b) => a + b);
+	let start = 0n;
+	for (const [i, n] of w.entries()) {
+		assert(n > 0n && (!i || n * 5n === w[i - 1] * 4n));
+		for (const ticket of [start, start + n - 1n])
 			assert.equal(
-				sample(0.8, l, () => start),
-				min + i,
+				sample(0.8, () => ticket),
+				1 + i,
 			);
-			assert.equal(
-				sample(0.8, l, () => start + n - 1n),
-				min + i,
-			);
-			start += n;
-		}
-		assert.equal(start, sum);
-		assert.equal(
-			sample(0.8, l, (v) => v - 1n),
-			30,
-		);
+		start += n;
 	}
+	assert.equal(start, sum);
+	assert.equal(w.length, 30);
+});
+test("Serie, jolly, livelli e crepe", () => {
+	const play = (s: string) =>
+		jar([...s].map((c) => (c === "x" ? "EXPIRED" : "CONFIRMED")));
+	const pick = (s: string) => {
+		const { name, streak, jolly, event } = play(s);
+		return [name, streak, jolly, event];
+	};
+	const ok = (n: number) => "o".repeat(n);
+	assert.deepEqual(pick(""), ["Bronzo", 0, 0, null]);
+	assert.deepEqual(pick("x"), ["Bronzo", 0, 0, "cracked"]);
+	assert.deepEqual(pick(ok(6)), ["Bronzo", 6, 0, null]);
+	assert.deepEqual(pick(ok(7)), ["Bronzo", 7, 1, "jolly"]);
+	// Il jolly conserva la serie senza allungarla né assegnarne un altro.
+	assert.deepEqual(pick(`${ok(7)}x`), ["Bronzo", 7, 0, "saved"]);
+	assert.deepEqual(pick(`${ok(7)}xo`), ["Bronzo", 8, 0, null]);
+	assert.deepEqual(pick(`${ok(10)}`), ["Argento", 10, 1, "level"]);
+	assert.deepEqual(pick(`${ok(10)}x`), ["Argento", 10, 0, "saved"]);
+	assert.deepEqual(pick(`${ok(10)}xx`), ["Bronzo", 0, 0, "cracked"]);
+	assert.deepEqual(pick(ok(25)), ["Oro", 25, 2, "level"]);
+	assert.deepEqual(pick(ok(50)), ["Diamante", 50, 2, "level"]);
+	assert.equal(play(ok(80)).next, null);
+	// Da Diamante si torna a Oro, dall'inizio del livello.
+	const fallen = play(`${ok(80)}xxx`);
+	assert.deepEqual(
+		[fallen.name, fallen.next?.missing, fallen.record, fallen.saved],
+		["Oro", 25, 80, 2],
+	);
+	assert.deepEqual(jar(["CONFIRMED", "PENDING"]).streak, 1);
 });
 test("Tutte le transizioni, reset, tetto, giorni vuoti e scadenza esatta", () => {
 	const db = open(":memory:", password);
@@ -49,8 +70,7 @@ test("Tutte le transizioni, reset, tetto, giorni vuoti e scadenza esatta", () =>
 		for (let i = 0; i <= misses; i++) {
 			const d = draw();
 			assert(d);
-			assert.equal(d.malus_level, Math.min(i, 3));
-			assert(d.amount_cents >= 100 * floors[d.malus_level]);
+			assert.equal(d.malus_level, 0);
 			assert.equal(draw()?.id, d.id);
 			now += DAY;
 			if (i < misses) {
@@ -209,7 +229,7 @@ test("Importo nascosto, ruota e annullamento", async (t) => {
 	await call(`draws/${d.id}/confirm`, {});
 	now++;
 	assert.equal((await call(`draws/${d.id}/undo`, {})).statusCode, 409);
-	assert.equal((await call("today")).json().draw.malus_level, 0);
+	assert.equal((await call("today")).json().jar.streak, 2);
 });
 test("Riavvio, backup WAL, restore e downtime senza arretrati", async (t) => {
 	const dir = mkdtempSync(`${tmpdir()}/spicci-`);
@@ -226,7 +246,7 @@ test("Riavvio, backup WAL, restore e downtime senza arretrati", async (t) => {
 		db = open(dir + path);
 		const e = engine(db, 0.7, () => now + DAY);
 		assert.equal(e.last()?.coefficient, 0.8);
-		assert.equal(e.reconcile(e.last)?.malus_level, 2);
+		assert.equal(e.reconcile(e.last)?.malus_level, 0);
 		assert.equal(e.last()?.id, 3);
 		db.close();
 	}

@@ -77,7 +77,7 @@ test("Web Push: firma, prova isolata, deduplica, backoff, 404/410 e scadenza", a
 	now += DAY;
 	tick();
 	await flush();
-	assert.match(sent.at(-1) ?? "", /Malus 1 · 6–30/);
+	assert.match(sent.at(-1) ?? "", /barattolo si è crepato: ora è Bronzo/);
 	for (const payload of sent) assert.doesNotMatch(payload, /metti da parte \d/);
 	now += DAY;
 	tick();
@@ -159,7 +159,7 @@ test("Service worker mostra il testo, deduplica per ID e apre Oggi", async () =>
 	handlers.push({
 		waitUntil,
 		data: {
-			json: () => ({ title: "Estrazione", id: 71, body: "Malus 3 · 20–30 €" }),
+			json: () => ({ title: "Estrazione", id: 71, body: "La ruota" }),
 		},
 	});
 	handlers.notificationclick({
@@ -172,7 +172,7 @@ test("Service worker mostra il testo, deduplica per ID e apre Oggi", async () =>
 	});
 	await Promise.all(pending);
 	assert.equal(tag, "spicci-71");
-	assert.equal(body, "Malus 3 · 20–30 €");
+	assert.equal(body, "La ruota");
 	assert.equal(url, `${origin}/#Oggi`);
 	assert(closed);
 });
