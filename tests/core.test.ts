@@ -10,6 +10,8 @@ import {
 	sample,
 	DAY,
 	UNDO_WINDOW,
+	ANSWER_TIME,
+	WHEELS,
 } from "../server/core.ts";
 import { jar } from "../server/jar.ts";
 import { makeApp, stats } from "../server/app.ts";
@@ -230,6 +232,135 @@ test("Importo nascosto, ruota e annullamento", async (t) => {
 	now++;
 	assert.equal((await call(`draws/${d.id}/undo`, {})).statusCode, 409);
 	assert.equal((await call("today")).json().jar.streak, 2);
+});
+test("Domanda del giorno, ruote, tempo e segnalazione", async (t) => {
+	const db = open(":memory:", password);
+	let now = day;
+	const origin = "https://example.test";
+	const questions = Array.from({ length: 3 }, (_, i) => ({
+		id: `q${i}`,
+		category: "Test",
+		difficulty: "easy",
+		question: `Question ${i}?`,
+		answer: "right",
+		wrong: ["a", "b", "c"],
+	}));
+	const { app, core } = await makeApp(
+		db,
+		origin,
+		"x".repeat(32),
+		0.8,
+		() => now,
+		questions,
+	);
+	t.after(async () => {
+		await app.close();
+		db.close();
+	});
+	const headers = { origin, "x-spicci": "1", cookie: "" };
+	const call = async (url: string, payload?: object) => {
+		const r = await app.inject({
+			url: `/api/${url}`,
+			method: payload ? "POST" : "GET",
+			headers,
+			payload,
+		});
+		return { code: r.statusCode, body: r.json(), raw: r };
+	};
+	const login = await call("auth/login", { password });
+	headers.cookie = `sid=${login.raw.cookies[0].value}`;
+	const today = async () => (await call("today")).body.draw;
+	const within = ([min, max]: number[]) => {
+		const euro = (core.last()?.amount_cents ?? 0) / 100;
+		assert(euro >= min && euro <= max, `${euro} fuori da ${min}-${max}`);
+	};
+	const seen = new Set<string>();
+	// Prima di partire nulla è svelato e nessun passo può essere saltato.
+	let d = await today();
+	assert.deepEqual(
+		[d.quiz.state, d.quiz.question, d.quiz.options, d.amount_cents],
+		["ready", null, [], null],
+	);
+	assert(!("question_id" in d) && !("option_order" in d));
+	for (const step of ["reveal", "confirm", "report"])
+		assert.equal((await call(`draws/${d.id}/${step}`, {})).code, 409);
+	assert.equal((await call(`draws/${d.id}/answer`, { choice: 0 })).code, 409);
+	assert.equal((await call(`draws/${d.id}/answer`, { choice: 4 })).code, 422);
+	// Risposta esatta.
+	d = (await call(`draws/${d.id}/ask`, {})).body;
+	assert.equal(d.quiz.solution, null);
+	assert.equal(d.quiz.ends_at, now + ANSWER_TIME);
+	now += 10000;
+	assert.equal(
+		(await call(`draws/${d.id}/ask`, {})).body.quiz.ends_at,
+		d.quiz.ends_at,
+	);
+	const right = d.quiz.options.indexOf("right");
+	d = (await call(`draws/${d.id}/answer`, { choice: right })).body;
+	assert.deepEqual(
+		[d.quiz.correct, d.quiz.solution, d.wheel, d.amount_cents],
+		[true, right, WHEELS.right, null],
+	);
+	within(WHEELS.right);
+	const fixed = core.last()?.amount_cents;
+	d = (await call(`draws/${d.id}/answer`, { choice: (right + 1) % 4 })).body;
+	assert.equal(d.quiz.correct, true);
+	assert.equal((await call(`draws/${d.id}/report`, {})).code, 409);
+	assert.equal(
+		(await call(`draws/${d.id}/reveal`, {})).body.amount_cents,
+		fixed,
+	);
+	assert.equal((await call(`draws/${d.id}/confirm`, {})).code, 200);
+	seen.add(String(core.last()?.question_id));
+	// Risposta sbagliata, poi segnalata prima di girare.
+	now = d.expires_at;
+	d = await today();
+	d = (await call(`draws/${d.id}/ask`, {})).body;
+	const wrong = (d.quiz.options.indexOf("right") + 1) % 4;
+	d = (await call(`draws/${d.id}/answer`, { choice: wrong })).body;
+	assert.deepEqual([d.quiz.correct, d.wheel], [false, WHEELS.wrong]);
+	within(WHEELS.wrong);
+	d = (await call(`draws/${d.id}/report`, {})).body;
+	assert.deepEqual([d.quiz.reported, d.wheel], [true, WHEELS.right]);
+	within(WHEELS.right);
+	seen.add(String(core.last()?.question_id));
+	// Tempo scaduto: vale come errore anche senza risposta, e non si segnala.
+	now = d.expires_at;
+	d = await today();
+	await call(`draws/${d.id}/ask`, {});
+	now += ANSWER_TIME + 2999;
+	assert.equal((await today()).quiz.state, "asked");
+	now++;
+	d = (await call(`draws/${d.id}/answer`, { choice: 0 })).body;
+	assert.deepEqual(
+		[d.quiz.state, d.quiz.choice, d.quiz.correct, d.wheel],
+		["done", null, false, WHEELS.wrong],
+	);
+	within(WHEELS.wrong);
+	assert.equal((await call(`draws/${d.id}/report`, {})).code, 409);
+	await call(`draws/${d.id}/reveal`, {});
+	seen.add(String(core.last()?.question_id));
+	assert.equal(seen.size, 3);
+	// Finite le domande si ricomincia; un esito mai aperto non mostra importi.
+	now = d.expires_at;
+	d = await today();
+	assert.equal(d.quiz.state, "ready");
+	now = d.expires_at;
+	await today();
+	const s = (await call("stats")).body;
+	assert.deepEqual(s.answers, { right: 1, total: 3, reported: 1 });
+	assert.equal(s.expired, 3);
+	const rows = (await call("history")).body.rows;
+	assert.deepEqual([rows[1].status, rows[1].amount_cents], ["EXPIRED", null]);
+	// Domanda tolta dal file: si torna alla ruota semplice.
+	const plain = engine(db, 0.8, () => now, []);
+	const back = plain.reconcile(plain.last);
+	assert(back);
+	assert.deepEqual(
+		[plain.view(back).quiz, plain.view(back).wheel],
+		[null, WHEELS.plain],
+	);
+	assert.equal(plain.confirm(back.id).code, 200);
 });
 test("Riavvio, backup WAL, restore e downtime senza arretrati", async (t) => {
 	const dir = mkdtempSync(`${tmpdir()}/spicci-`);

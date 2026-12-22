@@ -4,10 +4,16 @@ import { makeApp } from "../server/app.ts";
 import { generateVAPIDKeys } from "web-push";
 import { push } from "../server/push.ts";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 const db = open(":memory:", "password-di-prova");
 const origin = "http://localhost:3791";
-const { app } = await makeApp(db, origin, "x".repeat(32), 0.8, () =>
-	Date.parse("2026-12-17T10:00Z"),
+const { app } = await makeApp(
+	db,
+	origin,
+	"x".repeat(32),
+	0.8,
+	() => Date.parse("2026-12-17T10:00Z"),
+	JSON.parse(readFileSync("trivia/questions.json", "utf8")),
 );
 push(app, db, { ...generateVAPIDKeys(), subject: "mailto:test@example.test" });
 await app.listen({ host: "127.0.0.1", port: 3791 });
@@ -21,6 +27,11 @@ try {
 	await page.getByText("Accedi").click();
 	const confirm = page.getByText("Conferma giroconto");
 	const spin = page.getByText("Gira la ruota");
+	await page.getByText("Rispondi alla domanda").click();
+	await page.locator(".quiz button").nth(3).waitFor();
+	await page.reload();
+	await page.locator(".quiz button").first().click();
+	await page.locator(".result").waitFor();
 	await spin.waitFor();
 	assert.equal(await page.locator(".wheel strong").innerText(), "?");
 	await spin.click();

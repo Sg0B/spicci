@@ -39,8 +39,7 @@ test("Web Push: firma, prova isolata, deduplica, backoff, 404/410 e scadenza", a
 	const headers = { origin, "x-spicci": "1", cookie: "" };
 	const post = (path: string, payload: object) =>
 		app.inject({ method: "POST", url: `/api/${path}`, headers, payload });
-	headers.cookie =
-		`sid=${(await post("auth/login", { password })).cookies[0].value}`;
+	headers.cookie = `sid=${(await post("auth/login", { password })).cookies[0].value}`;
 	const sub = {
 		endpoint: "https://web.push.apple.com/example",
 		keys: {

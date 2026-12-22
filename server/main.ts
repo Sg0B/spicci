@@ -1,5 +1,5 @@
 import { push } from "./push.ts";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { open } from "./core.ts";
 import { makeApp } from "./app.ts";
 const env = process.env;
@@ -13,6 +13,8 @@ const { app, core } = await makeApp(
 	env.ORIGIN ?? "http://localhost:3000",
 	env.SESSION_SECRET ?? "",
 	Number(env.COEFFICIENT ?? 0.8),
+	Date.now,
+	JSON.parse(readFileSync("trivia/questions.json", "utf8")),
 );
 const flush = push(app, db, {
 	subject: env.VAPID_SUBJECT ?? "",

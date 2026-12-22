@@ -52,6 +52,8 @@ type Job = Sub & {
 	attempts: number;
 	kind: string;
 	revealed_at: number | null;
+	question_id: string | null;
+	answered_at: number | null;
 	expires_at: number;
 	status: string;
 };
@@ -132,7 +134,7 @@ export function push(
 		busy = true;
 		try {
 			const jobs = db
-				.prepare(`SELECT s.*,o.id job,o.draw_id,o.attempts,o.kind,d.revealed_at,d.expires_at,d.status
+				.prepare(`SELECT s.*,o.id job,o.draw_id,o.attempts,o.kind,d.revealed_at,d.question_id,d.answered_at,d.expires_at,d.status
  FROM push_outbox o JOIN draws d ON d.id=o.draw_id JOIN push_subscriptions s ON s.id=o.subscription_id
  WHERE o.status='READY' AND o.next_attempt_at<=? ORDER BY o.id`)
 				.all(clock()) as Job[];
@@ -154,6 +156,7 @@ export function push(
 						.all()
 						.map((d) => String(d.status)),
 				);
+				const question = job.question_id && !job.answered_at;
 				const ok = await notify(
 					job,
 					// The amount is never sent: it is discovered by spinning the wheel.
@@ -164,13 +167,17 @@ export function push(
 								body: `${
 									job.revealed_at
 										? "Non hai ancora confermato il giroconto di oggi."
-										: "Non hai ancora girato la ruota."
+										: question
+											? "Non hai ancora risposto alla domanda."
+											: "Non hai ancora girato la ruota."
 								} ${jolly ? "Se salti usi un jolly." : "Senza jolly il barattolo si crepa."}`,
 							}
 						: {
 								id: job.draw_id,
-								title: "La ruota ti aspetta",
-								body: `${event === "saved" ? "Un jolly ti ha salvato la serie. " : event === "cracked" ? `Il barattolo si è crepato: ora è ${name}. ` : ""}Apri spicci. e scopri quanto mettere da parte.`,
+								title: question
+									? "La domanda di oggi ti aspetta"
+									: "La ruota ti aspetta",
+								body: `${event === "saved" ? "Un jolly ti ha salvato la serie. " : event === "cracked" ? `Il barattolo si è crepato: ora è ${name}. ` : ""}${question ? "Se rispondi bene la ruota non supera i 15 €." : "Apri spicci. e scopri quanto mettere da parte."}`,
 							},
 					ttl,
 				);

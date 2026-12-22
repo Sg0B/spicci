@@ -22,6 +22,8 @@ export async function api<T>(
 					401: "Password errata o sessione scaduta.",
 					409: path.endsWith("/undo")
 						? "Il tempo per annullare è scaduto."
+						: /\/(report|answer|ask)$/.test(path)
+							? "Non è più possibile."
 						: "Estrazione già scaduta.",
 					422: "Controlla i valori inseriti.",
 					429: "Troppi tentativi. Attendi un minuto.",

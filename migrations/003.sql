@@ -1,0 +1,8 @@
+ALTER TABLE draws ADD COLUMN question_id TEXT;
+ALTER TABLE draws ADD COLUMN option_order TEXT;
+ALTER TABLE draws ADD COLUMN asked_at INTEGER;
+ALTER TABLE draws ADD COLUMN answered_at INTEGER;
+ALTER TABLE draws ADD COLUMN choice INTEGER CHECK(choice BETWEEN 0 AND 3);
+ALTER TABLE draws ADD COLUMN correct INTEGER CHECK(correct IN (0,1));
+ALTER TABLE draws ADD COLUMN reported INTEGER NOT NULL DEFAULT 0 CHECK(reported IN (0,1));
+PRAGMA user_version=3;

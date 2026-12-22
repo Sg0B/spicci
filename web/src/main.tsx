@@ -15,6 +15,8 @@ import {
 	Download,
 	ArrowRight,
 	Undo2,
+	Flag,
+	Lightbulb,
 	ShieldCheck,
 	RotateCw,
 	ChevronLeft,
@@ -24,7 +26,7 @@ import {
 import "@fontsource-variable/manrope/index.css";
 import "./style.css";
 import { api, message } from "./api";
-import type { DrawView, Settings as Prefs } from "../../server/core.ts";
+import type { DrawView, Quiz, Settings as Prefs } from "../../server/core.ts";
 import type { stats } from "../../server/app.ts";
 import type { jar } from "../../server/jar.ts";
 type Today = Prefs & {
@@ -177,7 +179,9 @@ function Wheel({
 	spun,
 	spinning,
 	ready,
+	range: [min, max],
 }: {
+	range: number[];
 	cents: number | null;
 	spun: boolean;
 	spinning: boolean;
@@ -186,7 +190,14 @@ function Wheel({
 	const target = cents ? cents / 100 : 0;
 	const n = spinning ? 0 : target;
 	// Extra turns stay in the angle after landing, so the wheel never jumps back.
-	const angle = (target ? -12 * (target - 1) : 0) - (spun ? 2160 : 0);
+	const slices = max - min + 1;
+	const arc = 360 / slices;
+	const angle = (target ? -arc * (target - min) : 0) - (spun ? 2160 : 0);
+	const edge = (r: number, side: number) => {
+		const a = ((side * arc) / 2) * (Math.PI / 180);
+		return `${(r * Math.sin(a)).toFixed(2)} ${(-r * Math.cos(a)).toFixed(2)}`;
+	};
+	const slice = `M${edge(138, -1)} A138 138 0 0 1 ${edge(138, 1)} L${edge(99, 1)} L${edge(99, -1)}Z`;
 	return (
 		<div className="wheel">
 			<svg viewBox="-160 -160 320 320" aria-hidden="true">
@@ -206,21 +217,21 @@ function Wheel({
 							: undefined,
 					}}
 				>
-					{Array.from({ length: 30 }, (_, i) => (
-						<g key={i + 1} transform={`rotate(${i * 12})`}>
+					{Array.from({ length: slices }, (_, i) => (
+						<g key={i + min} transform={`rotate(${i * arc})`}>
 							<path
-								d="M-14.4 -137 A138 138 0 0 1 14.4 -137 L10.4 -99 L-10.4 -99Z"
-								fill={i + 1 === n ? "#dfbd79" : i % 2 ? "#376450" : "#284f40"}
+								d={slice}
+								fill={i + min === n ? "#dfbd79" : i % 2 ? "#376450" : "#284f40"}
 								stroke="#102f26"
 							/>
 							<text
 								y="-114"
-								fill={i + 1 === n ? "#102f26" : "#f0ebd8"}
+								fill={i + min === n ? "#102f26" : "#f0ebd8"}
 								fontSize="12"
 								fontWeight="800"
 								textAnchor="middle"
 							>
-								{i + 1}
+								{i + min}
 							</text>
 						</g>
 					))}
@@ -250,6 +261,71 @@ function Wheel({
 		</div>
 	);
 }
+function QuizCard({
+	quiz,
+	left,
+	busy,
+	answer,
+}: {
+	quiz: Quiz;
+	left: number;
+	busy: boolean;
+	answer: (choice: number | null) => void;
+}) {
+	const title = useRef<HTMLHeadingElement>(null);
+	useEffect(() => title.current?.focus(), []);
+	const over = left === 0;
+	const late = useRef(false);
+	useEffect(() => {
+		if (!over || late.current) return;
+		late.current = true;
+		answer(null);
+	}, [over, answer]);
+	return (
+		<div className="quiz">
+			<p className={left <= 10 ? "hurry" : undefined}>
+				<Clock3 size={17} /> <b>{left}</b> secondi
+			</p>
+			<div className="fuse" aria-hidden="true">
+				<span style={{ width: `${(100 * left) / 30}%` }} />
+			</div>
+			<h2 ref={title} tabIndex={-1} lang="en">
+				{quiz.question}
+			</h2>
+			{quiz.options.map((text, i) => (
+				<button
+					type="button"
+					key={text}
+					lang="en"
+					disabled={busy || over}
+					onClick={() => answer(i)}
+				>
+					{text}
+				</button>
+			))}
+		</div>
+	);
+}
+function QuizResult({ quiz }: { quiz: Quiz }) {
+	const good = quiz.correct || quiz.reported;
+	return (
+		<div className={`result ${good ? "good" : "bad"}`} role="status">
+			<b>
+				{quiz.reported
+					? "Domanda segnalata: ruota da 1 a 15 €"
+					: quiz.correct
+						? "Esatto! Ruota da 1 a 15 €"
+						: `${quiz.choice === null ? "Tempo scaduto" : "Sbagliato"}. Ruota da 10 a 30 €`}
+			</b>
+			{!quiz.correct && (
+				<span>
+					Risposta giusta:{" "}
+					<span lang="en">{quiz.options[quiz.solution ?? 0]}</span>
+				</span>
+			)}
+		</div>
+	);
+}
 function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 	const [busy, wait] = useState(false),
 		[err, set] = useState("");
@@ -276,12 +352,18 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 		const timer = setTimeout(() => spin(false), SPIN);
 		return () => clearTimeout(timer);
 	}, [spinning]);
-	async function act(kind: "reveal" | "confirm" | "undo") {
+	const quiz = active ? d.quiz : null;
+	const asking = quiz?.state === "asked";
+	const waiting = active && cents === null;
+	async function act(
+		kind: "ask" | "answer" | "report" | "reveal" | "confirm" | "undo",
+		body?: object,
+	) {
 		if (!d) return;
 		wait(true);
 		set("");
 		try {
-			const result = await api<DrawView>(`draws/${d.id}/${kind}`, "POST");
+			const result = await api<DrawView>(`draws/${d.id}/${kind}`, "POST", body);
 			if (kind === "reveal") {
 				land(result.amount_cents);
 				spin(!calm());
@@ -330,18 +412,50 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 				</p>
 			)}
 			<h1>{date(d?.local_date ?? t.date)}</h1>
-			<Wheel
-				cents={cents}
-				spun={landed !== null}
-				spinning={spinning}
-				ready={active}
-			/>
+			{asking ? (
+				<QuizCard
+					quiz={quiz}
+					left={Math.min(
+						30,
+						Math.max(
+							0,
+							Math.ceil(
+								((quiz.ends_at ?? 0) - Math.max(t.now, elapsed)) / 1000,
+							),
+						),
+					)}
+					busy={busy}
+					answer={(choice) => void act("answer", { choice })}
+				/>
+			) : (
+				<>
+					{quiz?.state === "done" && (waiting || spinning) && (
+						<QuizResult quiz={quiz} />
+					)}
+					<Wheel
+						range={d?.wheel ?? [1, 30]}
+						cents={cents}
+						spun={landed !== null}
+						spinning={spinning}
+						ready={active}
+					/>
+				</>
+			)}
 			<div className="pill">
 				<Flame size={15} /> Serie {t.jar.streak} · <ShieldCheck size={15} />{" "}
 				Jolly {t.jar.jolly}/2
 			</div>
-			<small>Da 1 a 30 € · ruota simbolica, probabilità decrescenti</small>
-			{active ? (
+			{!asking && (
+				<small>
+					Da {(d?.wheel ?? [1, 30]).join(" a ")} € · ruota simbolica,
+					probabilità decrescenti
+				</small>
+			)}
+			{asking ? (
+				<small>
+					Risposta giusta: 1–15 €. Sbagliata o fuori tempo: 10–30 €.
+				</small>
+			) : active ? (
 				<>
 					<p>
 						<Clock3 size={17} /> Scade tra <b>{remaining}</b>
@@ -350,22 +464,54 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 						type="button"
 						className="primary"
 						disabled={busy || spinning || !left || !navigator.onLine}
-						onClick={() => act(cents === null ? "reveal" : "confirm")}
+						onClick={() =>
+							act(
+								quiz?.state === "ready"
+									? "ask"
+									: cents === null
+										? "reveal"
+										: "confirm",
+							)
+						}
 					>
-						{cents === null || spinning ? <RotateCw /> : <Check />}
+						{quiz?.state === "ready" ? (
+							<Lightbulb />
+						) : cents === null || spinning ? (
+							<RotateCw />
+						) : (
+							<Check />
+						)}
 						{spinning
 							? "La ruota gira…"
 							: busy
 								? "Verifica in corso…"
-								: cents === null
-									? "Gira la ruota"
-									: `Conferma giroconto di ${money(cents)}`}
+								: quiz?.state === "ready"
+									? "Rispondi alla domanda"
+									: cents === null
+										? "Gira la ruota"
+										: `Conferma giroconto di ${money(cents)}`}
 					</button>
 					<small>
-						{cents === null || spinning
-							? "Scopri quanto mettere da parte oggi."
-							: "Registra solo un giroconto già fatto. L’app non sposta denaro. Hai 10 minuti per annullare."}
+						{quiz?.state === "ready"
+							? "Hai 30 secondi, in inglese. Risposta giusta: ruota da 1 a 15 €. Sbagliata: da 10 a 30 €."
+							: cents === null || spinning
+								? "Scopri quanto mettere da parte oggi."
+								: "Registra solo un giroconto già fatto. L’app non sposta denaro. Hai 10 minuti per annullare."}
 					</small>
+					{waiting &&
+						quiz?.state === "done" &&
+						quiz.choice !== null &&
+						!quiz.correct &&
+						!quiz.reported && (
+							<button
+								type="button"
+								className="undo"
+								disabled={busy || spinning || !navigator.onLine}
+								onClick={() => act("report")}
+							>
+								<Flag size={18} /> Domanda sbagliata? Segnala
+							</button>
+						)}
 				</>
 			) : (
 				<>
@@ -377,8 +523,8 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 							disabled={busy || !navigator.onLine}
 							onClick={() => act("undo")}
 						>
-							<Undo2 size={18} /> Annulla conferma ·{" "}
-							{Math.floor(undo / 60)}:{String(undo % 60).padStart(2, "0")}
+							<Undo2 size={18} /> Annulla conferma · {Math.floor(undo / 60)}:
+							{String(undo % 60).padStart(2, "0")}
 						</button>
 					)}
 				</>
@@ -394,9 +540,7 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 					<ShieldCheck />
 					Prossimo jolly
 					<strong>
-						{t.jar.jollyIn === null
-							? "Al completo"
-							: `Tra ${t.jar.jollyIn}`}
+						{t.jar.jollyIn === null ? "Al completo" : `Tra ${t.jar.jollyIn}`}
 					</strong>
 				</div>
 			</div>
@@ -429,11 +573,11 @@ function Statistics() {
 					Oggi: money(s.today),
 					Mese: money(s.month),
 					Anno: money(s.year),
-					Conferme: s.confirmed,
-					Scadenze: s.expired,
-					"Conferme sugli esiti": `${s.rate}%`,
+					"Conferme sugli esiti": `${s.confirmed} su ${s.confirmed + s.expired}`,
 					"Serie corrente": s.jar.streak,
 					"Serie record": s.jar.record,
+					"Risposte esatte": `${s.answers.right} su ${s.answers.total}`,
+					"Domande segnalate": s.answers.reported,
 					"Jolly usati": s.jar.saved,
 					"Barattoli crepati": s.jar.cracks,
 					"Max confermato": money(s.best),
@@ -573,6 +717,8 @@ function Archive({ timezone }: { timezone: string }) {
 									{d.amount_cents === null
 										? "Da scoprire"
 										: rarity(d.amount_cents)}
+									{d.quiz?.state === "done" &&
+										` · ${d.quiz.reported ? "Segnalata" : d.quiz.correct ? "Risposta esatta" : "Risposta sbagliata"}`}
 									{d.malus_level > 0 && ` · Malus ${d.malus_level}`}
 									<small>
 										{state[d.status]}{" "}
@@ -629,7 +775,9 @@ function Preferences({
 							Object.fromEntries(new FormData(e.currentTarget)),
 						);
 						await refresh();
-						set("Orario salvato. L’estrazione in corso mantiene la sua scadenza.");
+						set(
+							"Orario salvato. L’estrazione in corso mantiene la sua scadenza.",
+						);
 					} catch (e) {
 						set(message(e));
 					}
@@ -672,6 +820,22 @@ function Preferences({
 				<div role="status">{info}</div>
 			</form>
 			<Push />
+			<section>
+				<h2>Domanda del giorno</h2>
+				<p>
+					Una domanda in inglese, 30 secondi. Se rispondi bene la ruota va da 1
+					a 15 €, altrimenti da 10 a 30 €. Il tempo parte quando la apri.
+				</p>
+				<p>
+					Se la risposta indicata è sbagliata, segnalala prima di girare: hai
+					comunque la ruota da 1 a 15 €. La domanda non tocca serie, jolly e
+					barattolo.
+				</p>
+				<small>
+					Domande da Open Trivia Database, licenza CC BY-SA 4.0, selezionate e
+					corrette.
+				</small>
+			</section>
 			<section>
 				<h2>Serie, jolly e barattolo</h2>
 				<p>
