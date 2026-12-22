@@ -14,6 +14,8 @@ import {
 	BellOff,
 	Download,
 	ArrowRight,
+	Undo2,
+	RotateCw,
 	ChevronLeft,
 	ChevronRight,
 	LogOut,
@@ -21,11 +23,12 @@ import {
 import "@fontsource-variable/manrope/index.css";
 import "./style.css";
 import { api, message } from "./api";
-import type { Draw, Settings as Prefs } from "../../server/core.ts";
+import type { DrawView, Settings as Prefs } from "../../server/core.ts";
 import type { stats } from "../../server/app.ts";
 type Today = Prefs & {
 	date: string;
-	draw?: Draw;
+	draw?: DrawView;
+	undo_until: number | null;
 	now: number;
 	due: number;
 	total: number;
@@ -102,8 +105,23 @@ function Login({ done }: { done: () => void }) {
 		</form>
 	);
 }
-function Wheel({ draw }: { draw?: Draw }) {
-	const n = draw ? draw.amount_cents / 100 : 0;
+const SPIN = 4200;
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function Wheel({
+	cents,
+	spun,
+	spinning,
+	ready,
+}: {
+	cents: number | null;
+	spun: boolean;
+	spinning: boolean;
+	ready: boolean;
+}) {
+	const target = cents ? cents / 100 : 0;
+	const n = spinning ? 0 : target;
+	// Extra turns stay in the angle after landing, so the wheel never jumps back.
+	const angle = (target ? -12 * (target - 1) : 0) - (spun ? 2160 : 0);
 	return (
 		<div className="wheel">
 			<svg viewBox="-160 -160 320 320" aria-hidden="true">
@@ -115,7 +133,14 @@ function Wheel({ draw }: { draw?: Draw }) {
 					strokeDasharray="1 9"
 					strokeWidth="2"
 				/>
-				<g transform={`rotate(${-12 * (n - 1)})`}>
+				<g
+					style={{
+						transform: `rotate(${angle}deg)`,
+						transition: spinning
+							? `transform ${SPIN}ms cubic-bezier(0.12, 0.75, 0.12, 1)`
+							: undefined,
+					}}
+				>
 					{Array.from({ length: 30 }, (_, i) => (
 						<g key={i + 1} transform={`rotate(${i * 12})`}>
 							<path
@@ -144,10 +169,18 @@ function Wheel({ draw }: { draw?: Draw }) {
 					strokeWidth="2"
 				/>
 			</svg>
-			<div>
-				<small>{draw ? "ESTRAZIONE" : "IN ATTESA"}</small>
-				<strong>{draw ? money(draw.amount_cents) : "—"}</strong>
-				{draw && <b>✦ {rarity(draw.amount_cents)} ✦</b>}
+			<div aria-live="polite">
+				<small>
+					{spinning
+						? "GIRA…"
+						: n
+							? "ESTRAZIONE"
+							: ready
+								? "DA SCOPRIRE"
+								: "IN ATTESA"}
+				</small>
+				<strong>{n ? money(n * 100) : ready ? "?" : "—"}</strong>
+				{n > 0 && <b>✦ {rarity(n * 100)} ✦</b>}
 			</div>
 		</div>
 	);
@@ -170,6 +203,35 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 	}, [t.now]);
 	const d = t.draw;
 	const active = d?.status === "PENDING";
+	const [landed, land] = useState<number | null>(null),
+		[spinning, spin] = useState(false);
+	const cents = d?.amount_cents ?? landed;
+	useEffect(() => {
+		if (!spinning) return;
+		const timer = setTimeout(() => spin(false), SPIN);
+		return () => clearTimeout(timer);
+	}, [spinning]);
+	async function act(kind: "reveal" | "confirm" | "undo") {
+		if (!d) return;
+		wait(true);
+		set("");
+		try {
+			const result = await api<DrawView>(`draws/${d.id}/${kind}`, "POST");
+			if (kind === "reveal") {
+				land(result.amount_cents);
+				spin(!calm());
+			}
+		} catch (e) {
+			set(message(e));
+		} finally {
+			await refresh();
+			wait(false);
+		}
+	}
+	const undo = Math.max(
+		0,
+		Math.ceil(((t.undo_until ?? 0) - Math.max(t.now, elapsed)) / 1000),
+	);
 	const left = Math.max(
 		0,
 		Math.ceil(
@@ -201,7 +263,12 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 				<strong>{money(t.total)}</strong>
 			</div>
 			<h1>{date(d?.local_date ?? t.date)}</h1>
-			<Wheel draw={d} />
+			<Wheel
+				cents={cents}
+				spun={landed !== null}
+				spinning={spinning}
+				ready={active}
+			/>
 			<div className="pill">
 				Malus {d?.malus_level ?? 0} · {[1, 6, 11, 20][d?.malus_level ?? 0]}–30 €
 			</div>
@@ -214,33 +281,39 @@ function Home({ t, refresh }: { t: Today; refresh: () => Promise<void> }) {
 					<button
 						type="button"
 						className="primary"
-						disabled={busy || !left || !navigator.onLine}
-						onClick={async () => {
-							wait(true);
-							set("");
-							try {
-								await api(`draws/${d.id}/confirm`, "POST");
-								await refresh();
-							} catch (e) {
-								set(message(e));
-								await refresh();
-							} finally {
-								wait(false);
-							}
-						}}
+						disabled={busy || spinning || !left || !navigator.onLine}
+						onClick={() => act(cents === null ? "reveal" : "confirm")}
 					>
-						<Check />
-						{busy
-							? "Verifica in corso…"
-							: `Conferma giroconto di ${money(d.amount_cents)}`}
+						{cents === null || spinning ? <RotateCw /> : <Check />}
+						{spinning
+							? "La ruota gira…"
+							: busy
+								? "Verifica in corso…"
+								: cents === null
+									? "Gira la ruota"
+									: `Conferma giroconto di ${money(cents)}`}
 					</button>
 					<small>
-						Registra solo un giroconto già fatto. L’app non sposta denaro. La
-						conferma è definitiva.
+						{cents === null || spinning
+							? "Scopri quanto mettere da parte oggi."
+							: "Registra solo un giroconto già fatto. L’app non sposta denaro. Hai 10 minuti per annullare."}
 					</small>
 				</>
 			) : (
-				<h2>{d ? state[d.status] : "Ancora nessuna estrazione"}</h2>
+				<>
+					<h2>{d ? state[d.status] : "Ancora nessuna estrazione"}</h2>
+					{undo > 0 && (
+						<button
+							type="button"
+							className="undo"
+							disabled={busy || !navigator.onLine}
+							onClick={() => act("undo")}
+						>
+							<Undo2 size={18} /> Annulla conferma ·{" "}
+							{Math.floor(undo / 60)}:{String(undo % 60).padStart(2, "0")}
+						</button>
+					)}
+				</>
 			)}
 			{err && <p role="alert">{err}</p>}
 			<p>Prossima estrazione · {fmt(t.due)}</p>
@@ -357,7 +430,7 @@ function Archive({ timezone }: { timezone: string }) {
 	const [query, filter] = useState(""),
 		[page, move] = useState(1),
 		[err, error] = useState("");
-	type List = { rows: Draw[]; more: boolean };
+	type List = { rows: DrawView[]; more: boolean };
 	const [data, set] = useState<List>();
 	useEffect(() => {
 		let alive = true;
@@ -420,9 +493,14 @@ function Archive({ timezone }: { timezone: string }) {
 								<section key={d.id}>
 									<div className="row">
 										<b>{d.local_date.split("-").reverse().join("/")}</b>
-										<strong>{money(d.amount_cents)}</strong>
+										<strong>
+											{d.amount_cents === null ? "?" : money(d.amount_cents)}
+										</strong>
 									</div>
-									{rarity(d.amount_cents)} · Malus {d.malus_level}
+									{d.amount_cents === null
+										? "Da scoprire"
+										: rarity(d.amount_cents)}{" "}
+									· Malus {d.malus_level}
 									<small>
 										{state[d.status]}{" "}
 										{d.confirmed_at &&
@@ -478,7 +556,7 @@ function Preferences({
 							Object.fromEntries(new FormData(e.currentTarget)),
 						);
 						await refresh();
-						set("Orario salvato per le prossime estrazioni.");
+						set("Orario salvato. L’estrazione in corso mantiene la sua scadenza.");
 					} catch (e) {
 						set(message(e));
 					}
@@ -491,6 +569,14 @@ function Preferences({
 						required
 						name="draw_time_local"
 						defaultValue={t.draw_time_local}
+					/>
+				</label>
+				<label>
+					Promemoria se non hai confermato (vuoto per disattivarlo)
+					<input
+						type="time"
+						name="reminder_time_local"
+						defaultValue={t.reminder_time_local}
 					/>
 				</label>
 				<label>

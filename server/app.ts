@@ -7,7 +7,15 @@ import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { IANAZone } from "luxon";
 import { z } from "zod";
-import { DAY, engine, verify, type Draw } from "./core.ts";
+import {
+	DAY,
+	engine,
+	hidden,
+	undoUntil,
+	verify,
+	view,
+	type Draw,
+} from "./core.ts";
 
 export function stats(db: DatabaseSync, date: string) {
 	const rows = db.prepare("SELECT * FROM draws ORDER BY id").all() as Draw[];
@@ -36,6 +44,7 @@ export function stats(db: DatabaseSync, date: string) {
 	};
 	let sum = 0;
 	for (const d of rows) {
+		if (hidden(d)) continue;
 		const a = d.amount_cents;
 		s.distribution[a / 100 - 1]++;
 		s.max = Math.max(a, s.max);
@@ -59,8 +68,10 @@ export function stats(db: DatabaseSync, date: string) {
 	);
 	return s;
 }
+const time = /^([01]\d|2[0-3]):[0-5]\d$/;
 const setting = z.strictObject({
-	draw_time_local: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+	draw_time_local: z.string().regex(time),
+	reminder_time_local: z.union([z.literal(""), z.string().regex(time)]).optional(),
 	timezone: z
 		.string()
 		.max(80)
@@ -180,11 +191,13 @@ export async function makeApp(
 		core.reconcile((now) => {
 			const { date, due } = core.schedule(now);
 			const { total, month, streak } = stats(db, date);
+			const draw = core.last();
 			return {
 				now,
 				date,
 				due,
-				draw: core.last(),
+				draw: draw && view(draw),
+				undo_until: draw ? undoUntil(draw) : null,
 				...core.settings(),
 				total,
 				month,
@@ -197,20 +210,26 @@ export async function makeApp(
 		const data = setting.parse(req.body);
 		return core.reconcile((now) => {
 			db.prepare(
-				"UPDATE settings SET draw_time_local=?,timezone=?,updated_at=?",
-			).run(data.draw_time_local, data.timezone, now);
-			return data;
+				"UPDATE settings SET draw_time_local=?,timezone=?,reminder_time_local=coalesce(?,reminder_time_local),updated_at=?",
+			).run(
+				data.draw_time_local,
+				data.timezone,
+				data.reminder_time_local ?? null,
+				now,
+			);
+			return core.settings();
 		}, false);
 	});
 	app.get("/api/stats", async () =>
 		core.reconcile((now) => stats(db, core.schedule(now).date)),
 	);
-	app.post("/api/draws/:id/confirm", async (req, rep) => {
-		const { code, draw } = core.confirm(
-			z.object({ id: positive }).parse(req.params).id,
-		);
-		return rep.code(code).send(draw);
-	});
+	for (const action of ["reveal", "confirm", "undo"] as const)
+		app.post(`/api/draws/:id/${action}`, async (req, rep) => {
+			const { code, draw } = core[action](
+				z.object({ id: positive }).parse(req.params).id,
+			);
+			return rep.code(code).send(draw && view(draw));
+		});
 	app.get("/api/history", async (req, rep) => {
 		const f = filters.parse(req.query);
 		const list = core.reconcile(
@@ -236,7 +255,7 @@ export async function makeApp(
 						...list.map((d) =>
 							[
 								d.local_date,
-								d.amount_cents / 100,
+								hidden(d) ? "" : d.amount_cents / 100,
 								d.malus_level,
 								d.status,
 								d.confirmed_at ? new Date(d.confirmed_at).toISOString() : "",
@@ -244,7 +263,7 @@ export async function makeApp(
 						),
 					].join("\r\n"),
 				);
-		return { rows: list.slice(0, 15), more: list.length > 15 };
+		return { rows: list.slice(0, 15).map(view), more: list.length > 15 };
 	});
 	app.get("/healthz", async () => ({
 		ok: !!db.prepare("SELECT 1 FROM settings").get(),

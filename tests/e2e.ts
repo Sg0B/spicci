@@ -20,6 +20,10 @@ try {
 	await page.locator("input").fill("password-di-prova");
 	await page.getByText("Accedi").click();
 	const confirm = page.getByText("Conferma giroconto");
+	const spin = page.getByText("Gira la ruota");
+	await spin.waitFor();
+	assert.equal(await page.locator(".wheel strong").innerText(), "?");
+	await spin.click();
 	await confirm.waitFor();
 	await page.evaluate(async () => {
 		await navigator.serviceWorker.ready;
@@ -52,6 +56,8 @@ try {
 	await page.getByText("Salva impostazioni").click();
 	await page.getByText(/Orario salvato/).waitFor();
 	await page.getByRole("link", { name: "Oggi" }).click();
+	await confirm.click();
+	await page.getByText("Annulla conferma").click();
 	await confirm.click();
 	await page.locator("h2").getByText("Confermato").waitFor();
 	await page.reload();

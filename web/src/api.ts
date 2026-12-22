@@ -20,7 +20,9 @@ export async function api<T>(
 			(
 				{
 					401: "Password errata o sessione scaduta.",
-					409: "Estrazione già scaduta.",
+					409: path.endsWith("/undo")
+						? "Il tempo per annullare è scaduto."
+						: "Estrazione già scaduta.",
 					422: "Controlla i valori inseriti.",
 					429: "Troppi tentativi. Attendi un minuto.",
 				} as Record<number, string>

@@ -1,9 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { backup } from "node:sqlite";
-import { engine, open, weights, sample, DAY, floors } from "../server/core.ts";
+import { backup, DatabaseSync } from "node:sqlite";
+import {
+	engine,
+	open,
+	weights,
+	sample,
+	DAY,
+	UNDO_WINDOW,
+	floors,
+} from "../server/core.ts";
 import { makeApp, stats } from "../server/app.ts";
 const password = "test-only-password";
 const day = Date.parse("2026-01-01T08:00Z");
@@ -48,7 +56,7 @@ test("Tutte le transizioni, reset, tetto, giorni vuoti e scadenza esatta", () =>
 			if (i < misses) {
 				assert.equal(c.confirm(d.id).code, 409);
 			} else {
-				now--;
+				now = d.expires_at - 1;
 				assert.equal(c.confirm(d.id).code, 200);
 				now += DAY * 4 + 1;
 				assert.equal(c.confirm(d.id).draw?.confirmed_at, d.expires_at - 1);
@@ -60,9 +68,10 @@ test("Tutte le transizioni, reset, tetto, giorni vuoti e scadenza esatta", () =>
 	db.close();
 });
 test("Cambio ora e orario anticipato anche dopo conferma", () => {
+	// 09:00 locali prima e dopo il cambio: 23 e 25 ore.
 	const db = open(":memory:", password);
 	for (const [start, hours] of [
-		["2026-03-28T08:00Z", 24],
+		["2026-03-28T08:00Z", 23],
 		["2026-10-24T07:00Z", 25],
 	] as const) {
 		let now = Date.parse(start);
@@ -80,6 +89,127 @@ test("Cambio ora e orario anticipato anche dopo conferma", () => {
 	assert(d);
 	assert.equal(c.schedule(d.created_at).due, d.expires_at);
 	db.close();
+});
+test("I ritardi non spostano le estrazioni successive", () => {
+	const local = (s: string) => Date.parse(`${s}+01:00`);
+	for (const [start, time, first, second] of [
+		["2027-01-10T17:30", "09:00", "2027-01-10T17:30", "2027-01-11T09:00"],
+		// Meno di quattro ore residue: si attende l'orario seguente.
+		["2027-01-10T07:00", "09:00", "2027-01-10T09:00", "2027-01-11T09:00"],
+		["2027-01-10T22:00", "00:00", "2027-01-11T00:00", "2027-01-12T00:00"],
+	]) {
+		const db = open(":memory:", password);
+		db.prepare("UPDATE settings SET draw_time_local=?").run(time);
+		let now = local(start);
+		const c = engine(db, 0.8, () => now);
+		assert.equal(Math.max(now, c.schedule(now).due), local(first));
+		now = local(first);
+		assert.equal(c.reconcile(c.last)?.expires_at, local(second));
+		assert.equal(c.schedule(now).due, local(second));
+		db.close();
+	}
+	const db = open(":memory:", password);
+	let now = local("2027-01-10T09:00");
+	const c = engine(db, 0.8, () => now);
+	c.reconcile(c.last);
+	db.exec("UPDATE settings SET draw_time_local='07:30'");
+	now = local("2027-01-11T09:00");
+	assert.equal(c.reconcile(c.last)?.id, 2);
+	assert.equal(c.schedule(now).due, local("2027-01-12T07:30"));
+	db.close();
+});
+test("Migrazione da v1 conserva storico, coda e vincoli", (t) => {
+	const dir = mkdtempSync(`${tmpdir()}/spicci-migra-`);
+	t.after(() => rmSync(dir, { recursive: true }));
+	const old = new DatabaseSync(`${dir}/db`);
+	old.exec(readFileSync("migrations/001.sql", "utf8"));
+	old.exec(`INSERT INTO users VALUES(1,'a:b',1);
+ INSERT INTO settings VALUES(1,'08:15','Europe/Rome',1);
+ INSERT INTO push_subscriptions VALUES(1,1,'https://x','p','a',1,NULL);
+ INSERT INTO draws VALUES(1,1,'2026-01-01',700,.8,0,'CONFIRMED',1000,86401000,2000);
+ INSERT INTO draws VALUES(2,1,'2026-01-02',900,.8,0,'PENDING',86401000,172801000,NULL);
+ INSERT INTO push_outbox(draw_id,subscription_id,status) VALUES(1,1,'SENT'),(2,1,'READY')`);
+	old.close();
+	for (let i = 0; i < 2; i++) {
+		const db = open(`${dir}/db`);
+		assert.equal(stats(db, "").total, 700);
+		assert.equal(stats(db, "").max, 900);
+		assert.equal(
+			db.prepare("SELECT count(*) n FROM push_outbox WHERE kind='DRAW'").get()
+				?.n,
+			2,
+		);
+		assert.deepEqual(
+			{ ...engine(db, 0.8).settings() },
+			{
+				draw_time_local: "08:15",
+				timezone: "Europe/Rome",
+				reminder_time_local: "20:00",
+			},
+		);
+		assert.throws(
+			() => db.exec("UPDATE draws SET amount_cents=100 WHERE id=1"),
+			/immutable/,
+		);
+		assert.throws(() =>
+			db.exec("INSERT INTO push_outbox(draw_id,subscription_id) VALUES(99,1)"),
+		);
+		db.close();
+	}
+});
+test("Importo nascosto, ruota e annullamento", async (t) => {
+	const db = open(":memory:", password);
+	let now = day;
+	const origin = "https://example.test";
+	const { app, core } = await makeApp(
+		db,
+		origin,
+		"x".repeat(32),
+		0.8,
+		() => now,
+	);
+	t.after(async () => {
+		await app.close();
+		db.close();
+	});
+	const headers = { origin, "x-spicci": "1", cookie: "" };
+	const call = (url: string, payload?: object) =>
+		app.inject({
+			url: `/api/${url}`,
+			method: payload ? "POST" : "GET",
+			headers,
+			payload,
+		});
+	const login = await call("auth/login", { password });
+	headers.cookie = `sid=${login.cookies[0].value}`;
+	assert.equal((await call("today")).json().draw.amount_cents, null);
+	assert.equal((await call("history")).json().rows[0].amount_cents, null);
+	assert.equal((await call("stats")).json().max, 0);
+	assert.match((await call("history?format=csv")).body, /2026-01-01,,0/);
+	const amount = (await call("draws/1/reveal", {})).json().amount_cents;
+	assert.equal(amount, core.last()?.amount_cents);
+	assert.equal((await call("draws/1/reveal", {})).json().amount_cents, amount);
+	assert.equal((await call("today")).json().draw.amount_cents, amount);
+	await call("draws/1/confirm", {});
+	now += UNDO_WINDOW - 1;
+	assert.equal((await call("today")).json().undo_until, now + 1);
+	for (let i = 0; i < 2; i++)
+		assert.equal((await call("draws/1/undo", {})).json().status, "PENDING");
+	assert.equal((await call("today")).json().total, 0);
+	await call("draws/1/confirm", {});
+	now += UNDO_WINDOW;
+	assert.equal((await call("draws/1/undo", {})).statusCode, 409);
+	assert.equal((await call("today")).json().total, amount);
+	assert.equal((await call("draws/9/undo", {})).statusCode, 404);
+	now += DAY;
+	await call("today");
+	const d = core.last();
+	assert(d);
+	now = d.expires_at - 1;
+	await call(`draws/${d.id}/confirm`, {});
+	now++;
+	assert.equal((await call(`draws/${d.id}/undo`, {})).statusCode, 409);
+	assert.equal((await call("today")).json().draw.malus_level, 0);
 });
 test("Riavvio, backup WAL, restore e downtime senza arretrati", async (t) => {
 	const dir = mkdtempSync(`${tmpdir()}/spicci-`);
@@ -147,7 +277,7 @@ test("API, CSRF, sessione, concorrenza, storico e saldo", async (t) => {
 		post("draws/1/confirm"),
 	]);
 	for (const r of results) assert.equal(r.statusCode, 200);
-	const total = all[0].json().draw.amount_cents;
+	const total = results[0].json().amount_cents;
 	assert.equal((await get("stats")).json().total, total);
 	now += DAY + 1;
 	await get("today");

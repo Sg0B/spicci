@@ -78,11 +78,28 @@ test("Web Push: firma, prova isolata, deduplica, backoff, 404/410 e scadenza", a
 	tick();
 	await flush();
 	assert.match(sent.at(-1) ?? "", /Malus 1 · 6–30/);
+	for (const payload of sent) assert.doesNotMatch(payload, /metti da parte \d/);
 	now += DAY;
 	tick();
 	now += DAY;
 	await flush();
 	assert.equal(sent.length, 4);
+	// Promemoria: non dopo la conferma, di nuovo dovuto dopo l'annullamento.
+	const d = tick();
+	assert(d);
+	await flush();
+	assert.equal(sent.length, 5);
+	now = Date.parse("2026-02-04T18:59Z");
+	core.confirm(d.id);
+	now += 60000;
+	await flush();
+	assert.equal(sent.length, 5);
+	core.undo(d.id);
+	await flush();
+	await flush();
+	assert.equal(sent.length, 6);
+	assert.match(sent[5], /Scade tra 13 ore.*non hai ancora confermato/i);
+	now = Date.parse("2026-02-05T10:00Z");
 	for (const code of [404, 410]) {
 		await post("push/subscribe", sub);
 		fail = code;

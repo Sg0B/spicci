@@ -181,6 +181,12 @@ section small {justify-content:start}
 .primary:hover {
 	background: #f0d7a4;
 }
+.undo {
+	margin: 0 auto;
+	padding: 8px 18px;
+	border: 1px solid #749683;
+	font-size: 14px;
+}
 .grid {
 	display: grid;
 	grid-template-columns: repeat(2, 1fr);
